@@ -54,6 +54,23 @@ node node_modules/electron-builder/cli.js --mac dmg --arm64 --publish never \
 
 验证：`DSH_MAC_SMOKE_ARCH=arm64 node scripts/verify-mac-smoke.ts <dist 目录>`（verifier 默认校验 universal 双架构，单架构打包必须带此变量，否则假失败）。手动跑 verifier 后必须：`pkill -f "DSH Desktop.app/Contents/MacOS/DSH"` 杀掉验证启动的实例，再 `rm -rf "<dist 目录>/mac-arm64"`，否则运行中的实例反复重新注册，Launchpad 会一直多一个图标（lsregister -u 对运行中 app 不粘）。
 
+## Next / Beta 通道（`package-variant-local.sh`）
+
+```bash
+bash .agents/skills/dsh-desktop-mac-package/scripts/package-variant-local.sh \
+  --workspace dsh-desktop-next --install        # 或 --workspace dsh-plugin-desktop-beta
+```
+
+与 Stable 流程的**本质区别**：Next/Beta 有自己完整的官方打包器（`scripts/package.ts mac-smoke`），内含 payload 物化与封印、`beforeBuild` 拒绝 electron-builder 自行收集 node_modules、`beforePack` 追加 Office 闭包 unpack 模式、`afterPack` 校验归档与原生文件。**不要**像 Stable 那样手调 `electron-builder` 参数——只能调官方流程。
+
+脚本唯一做的事：把 `build.mac.icon` 从 Icon Composer 的 `build/app-icon.icon` 临时指向本地 `sips`+`iconutil` 生成的 `.desktop-build/icon/app-icon.icns`，跑完立刻还原并断言还原成功（`grep` 确认字段回到 `build/app-icon.icon`）。原因：`.icon` 目录编译要 Xcode 26 的 `actool`，本机只有 Command Line Tools。
+
+其它已验证的坑：
+
+- **代理**：Next/Beta 运行时准备用 node 内置 `fetch`（undici），**不读** `HTTP_PROXY`，下载 GitHub release 资产必须 `node --import <proxy 预加载模块>`。脚本自动生成 `<workspace>/.desktop-build/node-fetch-proxy.mjs`。
+- **端口**：Next 官方 0.3.x Host 用随机回环端口，日志 `dsh web: http://127.0.0.1:<随机>/?token=…`；没有 43120 可轮询。
+- **打包耗时**：单架构约 10 分钟（970 包物化 + 43702 文件封印 + DMG 校验），比 Stable 的 ~4 分钟长。
+
 ## 安装
 
 ```bash
@@ -62,6 +79,8 @@ cp -R "/Volumes/DSH Desktop <版本>-arm64/DSH Desktop.app" /Applications/   # �
 hdiutil detach "/Volumes/DSH Desktop <版本>-arm64"
 xattr -dr com.apple.quarantine "/Applications/DSH Desktop.app"  # adhoc 签名需去掉隔离属性
 ```
+
+Next / Beta 的 `package-variant-local.sh --install` 已自动完成上面三步（卷名、`/Applications`、去隔离），app 名分别是 `DSH NEXT.app` / `DSH Desktop Beta.app`。
 
 ## 首启排障（打包版卡 recovery 界面 / 43120 不监听）
 
